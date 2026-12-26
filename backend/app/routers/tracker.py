@@ -19,7 +19,7 @@ from app.schemas.tracker import (
     VisitResult,
     VisitUpdate,
 )
-from app.services import rebalance
+from app.services import rebalance, split
 from app.services.itinerary_view import spend_total
 
 router = APIRouter(prefix="/tracker", tags=["tracker"])
@@ -45,6 +45,7 @@ def _item_view(db: Session, item: ItineraryItem) -> dict:
         "visited": item.visited,
         "order_in_day": item.order_in_day,
         "notes": item.notes,
+        "time_slot": item.time_slot,
     }
 
 
@@ -70,12 +71,23 @@ def mark_visited(payload: VisitUpdate, trip: Trip = Depends(get_owned_trip), db:
 def log_expense(payload: ExpenseCreate, trip: Trip = Depends(get_owned_trip), db: Session = Depends(get_db)):
     if payload.itinerary_item_id and not _trip_item(db, trip.id, payload.itinerary_item_id):
         raise HTTPException(status_code=404, detail="Itinerary item not found for this trip")
+    payer = split.resolve(trip, payload.paid_by)
+    if payer is None:
+        raise HTTPException(status_code=422, detail="{} isn't on this trip".format(payload.paid_by))
+    among = None
+    if payload.split_between:
+        among = [split.resolve(trip, n) for n in payload.split_between]
+        if None in among:
+            raise HTTPException(status_code=422, detail="Everyone splitting the cost must be on this trip")
+        among = list(dict.fromkeys(among))
 
     expense = Expense(
         trip_id=trip.id,
         amount=payload.amount,
-        category=payload.category,
+        category=(payload.note or payload.category),
         itinerary_item_id=payload.itinerary_item_id,
+        paid_by=None if payer == split.ME else payer,
+        split_between=among,
     )
     db.add(expense)
     db.flush()
@@ -118,12 +130,14 @@ def tracker_summary(trip: Trip = Depends(get_owned_trip), db: Session = Depends(
         .filter(Day.trip_id == trip.id)
         .one()
     )
-    by_category = (
-        db.query(func.coalesce(Expense.category, "other"), func.sum(Expense.amount))
-        .filter(Expense.trip_id == trip.id)
-        .group_by(func.coalesce(Expense.category, "other"))
-        .all()
-    )
+    # group in SQL by the raw category (one bound expression), fold "no category" into "other" here
+    by_category = {}
+    for category, amount in (
+        db.query(Expense.category, func.sum(Expense.amount)).filter(Expense.trip_id == trip.id).group_by(Expense.category).all()
+    ):
+        key = category or "other"
+        by_category[key] = by_category.get(key, 0) + amount
+    by_category = list(by_category.items())
     return {
         "spend_total": total,
         "budget_total": budget,

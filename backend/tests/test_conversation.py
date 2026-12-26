@@ -51,15 +51,15 @@ def test_happy_path_collect_confirm_generate(client, auth, fake_llm):
         E(is_confirmation=True),
     ]
     r = say(client, auth, sid, "I want to go to Goa")
-    assert r["conversation_state"] == "COLLECTING" and "budget" in r["reply_text"].lower()
+    assert r["conversation_state"] == "COLLECTING" and "spend" in r["reply_text"].lower()
     assert r["extracted_fields"] == {"destination": "Goa"} and r["trip_id"] is None
 
     r = say(client, auth, sid, "15k")
     assert "days" in r["reply_text"].lower()
     r = say(client, auth, sid, "3 days")
-    assert "which day do you start" in r["reply_text"].lower() and r["next_field"] == "start_date"
+    assert "when would you like to set off" in r["reply_text"].lower() and r["next_field"] == "start_date"
     r = say(client, auth, sid, "in ten days")
-    assert "enjoy" in r["reply_text"].lower() and r["next_field"] == "preferences"
+    assert "love doing" in r["reply_text"].lower() and r["next_field"] == "preferences"
 
     r = say(client, auth, sid, "food and beaches")
     assert r["conversation_state"] == "CONFIRM"
@@ -84,7 +84,7 @@ def test_happy_path_collect_confirm_generate(client, auth, fake_llm):
 def test_everything_in_one_message_goes_straight_to_confirm(client, auth, fake_llm):
     fake_llm.extractions = [E(destination="Delhi", budget_total=8000, days_count=2, start_date=START, preferences=["culture"])]
     r = say(client, auth, new_sid(), "Delhi, 8k, 2 days, culture")
-    assert r["conversation_state"] == "CONFIRM" and "Shall I build the plan" in r["reply_text"]
+    assert r["conversation_state"] == "CONFIRM" and "tap Build my plan" in r["reply_text"]
 
 
 def test_confirm_is_never_skipped_even_if_llm_says_confirmation_early(client, auth, fake_llm):
@@ -112,7 +112,7 @@ def test_fallback_uses_llm_twice_then_canned(client, auth, fake_llm):
     r3 = say(client, auth, sid, "blah")
     for r in (r1, r2, r3):
         assert r["conversation_state"] == "FALLBACK"
-        assert "Where would you like to go?" in r["reply_text"]  # always steers back
+        assert conversation.QUESTIONS["destination"] in r["reply_text"]  # always steers back
     assert "LLM fallback reply." in r1["reply_text"] and "LLM fallback reply." in r2["reply_text"]
     assert "LLM fallback reply." not in r3["reply_text"]
     assert fake_llm.fallback_calls == 2
@@ -126,14 +126,14 @@ def test_fallback_uses_llm_twice_then_canned(client, auth, fake_llm):
 def test_invalid_values_get_a_specific_message_not_a_fallback(client, auth, fake_llm):
     fake_llm.extractions = [E(days_count=60)]
     r = say(client, auth, new_sid(), "60 days")
-    assert "1 to 14 days" in r["reply_text"] and r["conversation_state"] != "FALLBACK"
+    assert "1 to 30 days" in r["reply_text"] and r["conversation_state"] != "FALLBACK"
     assert fake_llm.fallback_calls == 0
 
 
 def test_plan_failure_keeps_user_at_confirm_without_creating_a_trip(client, auth, fake_llm):
     sid = new_sid()
-    fake_llm.extractions = [E(destination="Goa", budget_total=100, days_count=5, start_date=START, preferences=["food"]), E(is_confirmation=True)]
-    say(client, auth, sid, "goa 100 rupees 5 days food")
+    fake_llm.extractions = [E(destination="Goa", budget_total=8000, days_count=5, start_date=START, preferences=["food"]), E(is_confirmation=True)]
+    say(client, auth, sid, "goa 8000 rupees 5 days food")
     fake_llm.plan_error = planner.PlanError("too tight")
     r = say(client, auth, sid, "yes")
     assert r["conversation_state"] == "CONFIRM" and "couldn't fit" in r["reply_text"] and r["trip_id"] is None
@@ -150,6 +150,7 @@ def test_sessions_are_private_to_their_owner(client, auth, fake_llm):
 
 
 def test_chat_input_validation_and_auth(client, auth):
+    client.cookies.clear()  # signing up left a session cookie in the test client
     assert client.post("/chat", json={"session_id": new_sid(), "message": "hi"}).status_code == 401
     for bad in ({"session_id": "nope", "message": "hi"}, {"session_id": new_sid(), "message": "   "},
                 {"session_id": new_sid(), "message": "x" * 1001}):

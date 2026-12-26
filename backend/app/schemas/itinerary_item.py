@@ -12,5 +12,11 @@ class ItineraryItemResponse(BaseModel):
     visited: bool
     order_in_day: int
     notes: Optional[str] = None
+    time_slot: Optional[str] = None
+    place_id: Optional[str] = None  # None = not looked up yet, "" = no reliable match
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    photo: Optional[str] = None  # signed, relative link to a photo of the place
+    photo_author: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

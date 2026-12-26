@@ -45,6 +45,9 @@ try:
     check(r["conversation_state"] == "COLLECTING" and "days" in r["reply_text"].lower(), "asks only for what is still missing (days)")
 
     r = say(headers, sid, "3 days, I love seafood and beaches")
+    check(r["conversation_state"] == "COLLECTING" and "date" in r["reply_text"].lower(), "asks for dates once the other four slots are known")
+
+    r = say(headers, sid, "dates not decided yet")
     check(r["conversation_state"] == "CONFIRM", "all details collected -> recap (never skips confirm)")
 
     r = say(headers, sid, "actually make the budget 12000")

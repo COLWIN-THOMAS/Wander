@@ -52,7 +52,7 @@ def test_no_rebalance_when_within_budget(db, trip):
 def test_rebalances_only_future_days_when_overspent(db, trip, monkeypatch):
     from app.services import planner
 
-    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2: cheap_plan(slots["days_count"]))
+    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2, **kw: cheap_plan(slots["days_count"]))
     t = get_trip(db, trip.id)
     before = days_of(db, t.id)
     # lock day 1 by visiting one of its items, then blow almost the whole budget on it
@@ -81,7 +81,7 @@ def test_rebalances_only_future_days_when_overspent(db, trip, monkeypatch):
 def test_no_days_started_yet_still_rebalances_from_day_one(db, trip, monkeypatch):
     from app.services import planner
 
-    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2: cheap_plan(slots["days_count"]))
+    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2, **kw: cheap_plan(slots["days_count"]))
     t = get_trip(db, trip.id)
     spend(db, t.id, 14980)  # nothing visited yet, but almost nothing left for either day
 
@@ -109,7 +109,7 @@ def test_trip_fully_locked_returns_none(db, trip):
 def test_replan_failure_leaves_everything_untouched_and_reports_it(db, trip, monkeypatch):
     from app.services import planner
 
-    def boom(slots, attempts=2):
+    def boom(slots, attempts=2, **kw):
         raise planner.PlanError("nothing fits")
 
     monkeypatch.setattr(planner, "create_plan", boom)
@@ -135,7 +135,7 @@ def test_tiny_shortfall_from_rounding_is_ignored(db, trip):
 def test_visit_endpoint_triggers_rebalance_and_returns_notice(client, auth, trip, db, monkeypatch):
     from app.services import planner
 
-    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2: cheap_plan(slots["days_count"]))
+    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2, **kw: cheap_plan(slots["days_count"]))
     t = get_trip(db, trip.id)
     day1 = days_of(db, t.id)[0]
     first_item = db.query(ItineraryItem).filter(ItineraryItem.day_id == day1.id).first()
@@ -160,7 +160,7 @@ def test_visit_endpoint_triggers_rebalance_and_returns_notice(client, auth, trip
 def test_expense_endpoint_triggers_rebalance_and_returns_notice(client, auth, trip, db, monkeypatch):
     from app.services import planner
 
-    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2: cheap_plan(slots["days_count"]))
+    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2, **kw: cheap_plan(slots["days_count"]))
     t = get_trip(db, trip.id)
     day1 = days_of(db, t.id)[0]
     first_item = db.query(ItineraryItem).filter(ItineraryItem.day_id == day1.id).first()
@@ -193,7 +193,7 @@ def test_assistant_tool_relays_rebalance_notice(db, auth, trip, monkeypatch):
     from app.models.trip import Trip as TripModel
     from types import SimpleNamespace as NS
 
-    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2: cheap_plan(slots["days_count"]))
+    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2, **kw: cheap_plan(slots["days_count"]))
     t = get_trip(db, trip.id)
     day1 = days_of(db, t.id)[0]
     first_item = db.query(ItineraryItem).filter(ItineraryItem.day_id == day1.id).first()
@@ -226,3 +226,68 @@ def test_assistant_tool_relays_rebalance_notice(db, auth, trip, monkeypatch):
     assert "auto_rebalance" in outcome.actions and outcome.itinerary_changed is True
     sent_tool_result = fake.requests[1]["messages"][-1]["content"][0]["content"]
     assert "itinerary_notice" in sent_tool_result
+
+
+# --- spending on a stop you haven't ticked (the reported bug) --------------------------------------
+
+def _items(db, trip_id):
+    days = db.query(Day).filter(Day.trip_id == uuid.UUID(trip_id)).order_by(Day.day_number).all()
+    return [(d, db.query(ItineraryItem).filter(ItineraryItem.day_id == d.id).order_by(ItineraryItem.order_in_day).all()) for d in days]
+
+
+def test_paying_for_an_unticked_stop_is_not_counted_twice(client, auth, trip, db, monkeypatch):
+    """Budget 15,000, plan 2,700. Paying a stop's price must not make the trip look short and trigger a
+    rebuild that changes the plan and loses the spend."""
+    from app.services import planner
+    called = []
+    monkeypatch.setattr(planner, "create_plan", lambda *a, **k: called.append(1) or cheap_plan(2))
+    t = get_trip(db, trip.id)
+    t.budget_total = 2800  # tight: the plan (2,700) only just fits
+    db.flush()
+    (_, day1), _ = _items(db, trip.id)
+    hotel = next(i for i in day1 if i.category == "hotel")
+    r = client.post("/tracker/{}/expense".format(trip.id), headers=auth.headers,
+                    json={"amount": float(hotel.estimated_cost), "category": "stay", "itinerary_item_id": str(hotel.id)})
+    assert r.status_code == 201 and r.json()["itinerary_notice"] is None and called == []
+    detail = client.get("/trips/{}".format(trip.id), headers=auth.headers).json()
+    assert sum(d["estimated_total"] for d in detail["days"]) == 2700  # plan total unchanged
+    assert detail["days"][0]["spend_so_far"] == float(hotel.estimated_cost)  # shows as spent, on that stop
+
+
+def test_paying_the_whole_stay_on_night_one_covers_the_other_nights(db, trip):
+    t = get_trip(db, trip.id)
+    t.budget_total = 2800
+    db.flush()
+    (_, day1), (_, day2) = _items(db, trip.id)
+    for i in day2:
+        if i.category == "hotel":
+            i.place_name = next(x.place_name for x in day1 if x.category == "hotel")  # same stay both nights
+    db.flush()
+    hotel = next(i for i in day1 if i.category == "hotel")
+    spend(db, trip.id, 1600, hotel.id)  # both nights paid up front
+    assert rebalance.maybe_rebalance(db, t) is None
+
+
+def test_days_with_paid_stops_are_never_rebuilt(db, trip, monkeypatch):
+    from app.services import planner
+    built = {}
+    monkeypatch.setattr(planner, "create_plan", lambda slots, **k: built.setdefault("days", slots["days_count"]) and cheap_plan(slots["days_count"]))
+    t = get_trip(db, trip.id)
+    (_, day1), _ = _items(db, trip.id)
+    hotel = next(i for i in day1 if i.category == "hotel")
+    spend(db, trip.id, float(hotel.estimated_cost), hotel.id)
+    spend(db, trip.id, 13_500)  # a big general spend: now genuinely short for day 2
+    notice = rebalance.maybe_rebalance(db, t)
+    assert notice and notice.rebalanced and notice.days_from == 2 and built["days"] == 1
+    assert db.query(Expense).filter(Expense.itinerary_item_id == hotel.id).count() == 1  # the spend kept its stop
+
+
+def test_rebuilds_count_toward_the_daily_plan_limit(db, trip, monkeypatch):
+    from app.services import planner, usage
+    monkeypatch.setitem(usage.LIMITS, "plan", 0)
+    monkeypatch.setitem(usage.LIMITS, "plan", 1)
+    usage.allow(db, get_trip(db, trip.id).user_id, "plan")  # today's one plan is used
+    monkeypatch.setattr(planner, "create_plan", lambda *a, **k: cheap_plan(2))
+    spend(db, trip.id, 14_900)
+    notice = rebalance.maybe_rebalance(db, get_trip(db, trip.id))
+    assert notice and notice.rebalanced is False and "rebuilds" in notice.message

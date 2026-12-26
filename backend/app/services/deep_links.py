@@ -71,15 +71,23 @@ def rapido_ride(pickup_label: str, drop_label: str) -> dict:
     return {"app_url": None, "web_url": "https://rapido.bike/", "prefilled": False}
 
 
+def train_route_search(origin: Optional[str], destination: str) -> dict:
+    """IRCTC has no prefillable search URL (see above), so this opens a web search for the actual
+    route, which lists the trains, timings and fares for it; IRCTC stays one tap away for booking."""
+    q = "trains from {} to {}".format(origin, destination) if origin else "trains to {}".format(destination)
+    return {"app_url": None, "web_url": "https://www.google.com/search?" + urlencode({"q": q}), "prefilled": True}
+
+
 def irctc_train_search(origin_station_code: Optional[str] = None, destination_station_code: Optional[str] = None,
                         travel_date: Optional[str] = None) -> dict:
     return {"app_url": None, "web_url": "https://www.irctc.co.in/nget/train-search", "prefilled": False}
 
 
-def booking_hotels(destination: str, checkin: str, checkout: str, adults: int = 1) -> dict:
+def booking_hotels(destination: str, checkin: str, checkout: str, adults: int = 1, rooms: int = 1) -> dict:
     """`checkin`/`checkout` are YYYY-MM-DD. No separate app_url: this https:// URL is itself the
     App Link/Universal Link Booking.com's app registers for, so it opens the app directly on a
     device that has it installed, and the web search otherwise - see module docstring."""
-    params = {"ss": destination, "checkin": checkin, "checkout": checkout, "group_adults": adults, "no_rooms": 1}
+    params = {"ss": destination, "checkin": checkin, "checkout": checkout, "group_adults": max(1, adults),
+              "no_rooms": max(1, rooms), "group_children": 0}
     web_url = "https://www.booking.com/searchresults.html?" + urlencode(params, quote_via=quote)
     return {"app_url": None, "web_url": web_url, "prefilled": True}

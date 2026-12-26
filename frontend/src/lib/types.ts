@@ -123,7 +123,13 @@ export interface DayForecast {
   precipitation_probability: number;
   advisory: string;
 }
-export interface Weather { destination: string; days: DayForecast[]; note: string | null }
+export interface Weather {
+  destination: string;
+  days: DayForecast[];
+  note: string | null;
+  stale: boolean;
+  stale_age_minutes: number | null;
+}
 
 export type ConversationState = 'GREETING' | 'COLLECTING' | 'CONFIRM' | 'GENERATE_PLAN' | 'POST_PLAN' | 'FALLBACK';
 

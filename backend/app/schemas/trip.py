@@ -19,9 +19,10 @@ def clean_preferences(values: Optional[List[str]]) -> List[str]:
 class TripCreate(BaseModel):
     destination: str = Field(min_length=2, max_length=100)
     budget_total: float = Field(gt=0)
-    days_count: int = Field(ge=1, le=14)
+    days_count: int = Field(ge=1, le=30)
     preferences: List[str] = []
     start_date: Optional[date] = None
+    travellers: int = Field(default=1, ge=1, le=20)
 
     @field_validator("start_date")
     @classmethod
@@ -51,6 +52,17 @@ class TripResponse(BaseModel):
     days_count: int
     start_date: Optional[date] = None
     preferences: Optional[List[str]] = None
+    diet: Optional[str] = None
+    travellers: int = 1
+    stay_place_id: Optional[str] = None
+    cities: Optional[List[str]] = None
+    origin: Optional[str] = None
+    companions: Optional[List[str]] = None
+    share_token: Optional[str] = None
+    open_to_buddies: bool = False
+    plan_checks: Optional[List[dict]] = None
+    build: Optional[dict] = None
+    story: Optional[str] = None
     status: str
     created_at: datetime
 
@@ -91,3 +103,4 @@ class TripDatesUpdate(BaseModel):
 
 class TripDetailResponse(TripResponse):
     days: List[DayResponse] = []
+    spend_total: float = 0.0  # every expense on the trip, including ones not tied to a stop

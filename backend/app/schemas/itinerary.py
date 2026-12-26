@@ -9,7 +9,7 @@ class ItineraryResponse(BaseModel):
 
 class RegenerateChanges(BaseModel):
     budget_total: Optional[float] = Field(default=None, gt=0)
-    days_count: Optional[int] = Field(default=None, ge=1, le=14)
+    days_count: Optional[int] = Field(default=None, ge=1, le=30)
     preferences: Optional[List[str]] = None
     instructions: Optional[str] = Field(default=None, max_length=500)
 

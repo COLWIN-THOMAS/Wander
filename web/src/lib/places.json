@@ -1,0 +1,142 @@
+{
+  "ladakh": {
+    "src": "/media/places/ladakh.jpg",
+    "small": "/media/places/ladakh-sm.jpg",
+    "width": 2560,
+    "height": 1440,
+    "place": "Pangong Lake",
+    "region": "Ladakh",
+    "credit": {
+      "author": "Stanzin1945",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Pangong_Tso_in_eastern_Ladakh(Changthang).jpg"
+    }
+  },
+  "jaipur": {
+    "src": "/media/places/jaipur.jpg",
+    "small": "/media/places/jaipur-sm.jpg",
+    "width": 2560,
+    "height": 1920,
+    "place": "Hawa Mahal",
+    "region": "Jaipur",
+    "credit": {
+      "author": "Chainwit.",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Hawa_Mahal_east_facade_(14-07-2022).jpg"
+    }
+  },
+  "udaipur": {
+    "src": "/media/places/udaipur.jpg",
+    "small": "/media/places/udaipur-sm.jpg",
+    "width": 2560,
+    "height": 1456,
+    "place": "City Palace",
+    "region": "Udaipur",
+    "credit": {
+      "author": "Jakub Hałun",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:20191207_City_Palace,_Udaipur_1701_7325.jpg"
+    }
+  },
+  "goa": {
+    "src": "/media/places/goa.jpg",
+    "small": "/media/places/goa-sm.jpg",
+    "width": 2560,
+    "height": 1920,
+    "place": "Palolem",
+    "region": "Goa",
+    "credit": {
+      "author": "darkobajic",
+      "license": "CC BY 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Palolem_-_panoramio_(1).jpg"
+    }
+  },
+  "kerala": {
+    "src": "/media/places/kerala.jpg",
+    "small": "/media/places/kerala-sm.jpg",
+    "width": 2560,
+    "height": 1508,
+    "place": "The backwaters",
+    "region": "Kerala",
+    "credit": {
+      "author": "Saad Faruque from Bangalore, India",
+      "license": "CC BY-SA 2.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Houseboat_in_Alleppey_(6911237390).jpg"
+    }
+  },
+  "varanasi": {
+    "src": "/media/places/varanasi.jpg",
+    "small": "/media/places/varanasi-sm.jpg",
+    "width": 2560,
+    "height": 1784,
+    "place": "The ghats",
+    "region": "Varanasi",
+    "credit": {
+      "author": "Marcin Białek",
+      "license": "CC BY-SA 3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Varanasi_Munshi_Ghat3.jpg"
+    }
+  },
+  "rishikesh": {
+    "src": "/media/places/rishikesh.jpg",
+    "small": "/media/places/rishikesh-sm.jpg",
+    "width": 2560,
+    "height": 1706,
+    "place": "Ram Jhula",
+    "region": "Rishikesh",
+    "credit": {
+      "author": "Snehrashmi",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Lakshman_Jhula_Bridge_-_Hrishikesh_-_Uttarakhand_001.jpg"
+    }
+  },
+  "hampi": {
+    "src": "/media/places/hampi.jpg",
+    "small": "/media/places/hampi-sm.jpg",
+    "width": 2560,
+    "height": 1440,
+    "place": "Virupaksha Temple",
+    "region": "Hampi",
+    "credit": {
+      "author": "iMahesh",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Complex_of_Virupaksha_Temple,_Hampi_(02).jpg"
+    }
+  },
+  "manali": {
+    "src": "/media/places/manali.jpg",
+    "small": "/media/places/manali-sm.jpg",
+    "width": 2560,
+    "height": 1920,
+    "place": "Solang Valley",
+    "region": "Manali",
+    "credit": {
+      "author": "Harvinder Chandigarh",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Solang_Valley_,Manali,_Himachal_Pardes,_India.JPG"
+    }
+  },
+  "agra": {
+    "src": "/media/places/agra.jpg",
+    "small": "/media/places/agra-sm.jpg",
+    "width": 2560,
+    "height": 1696,
+    "place": "Taj Mahal",
+    "region": "Agra",
+    "credit": {
+      "author": "Antrix3",
+      "license": "CC BY-SA 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Aks_The_Reflection_Taj_Mahal.jpg"
+    }
+  }
+}

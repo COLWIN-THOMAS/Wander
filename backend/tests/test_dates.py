@@ -175,7 +175,7 @@ def test_weather_for_undated_trips_keeps_the_old_today_based_mapping(client, db,
 
 # ---------- finished days are never rewritten ----------
 
-def cheap(slots, attempts=2):
+def cheap(slots, attempts=2, **kw):
     return planner.ItineraryPlan(days=[
         planner.PlannedDay(day_number=d, items=[planner.PlannedItem(place_name="Free Walk", category="attraction", estimated_cost=0)])
         for d in range(1, slots["days_count"] + 1)])
@@ -207,7 +207,7 @@ def test_rebalance_treats_a_past_day_as_finished_without_any_ticks(client, db, a
 def test_rebalance_passes_the_remaining_start_date_to_the_planner(client, db, auth, monkeypatch):
     seen = {}
 
-    def spy(slots, attempts=2):
+    def spy(slots, attempts=2, **kw):
         seen.update(slots)
         return cheap(slots)
 
@@ -242,7 +242,7 @@ def test_manual_replan_keeps_started_days_and_only_rebuilds_the_rest(client, db,
 def test_replan_can_extend_the_trip_after_it_has_started(client, db, auth, monkeypatch):
     seen = {}
 
-    def spy(slots, attempts=2):
+    def spy(slots, attempts=2, **kw):
         seen.update(slots)
         return cheap(slots)
 

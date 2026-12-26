@@ -88,7 +88,7 @@ export default function TrackerScreen() {
                 <View key={item.id} style={i > 0 ? styles.divider : undefined}>
                   <ChecklistItem
                     item={item}
-                    disabled={toggle.isPending}
+                    disabled={toggle.isPending && toggle.variables?.itemId === item.id}
                     onToggle={(visited) => toggle.mutate({ itemId: item.id, visited })}
                     onAddExpense={() => setModal({ open: true, itemId: item.id })}
                   />

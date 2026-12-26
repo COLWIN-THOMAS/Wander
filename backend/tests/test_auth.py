@@ -12,7 +12,7 @@ def test_register_login_me(client):
 
 def test_duplicate_email_conflict(client):
     register(client, "dup@example.com")
-    r = client.post("/auth/register", json={"email": "DUP@example.com", "password": "password123"})
+    r = client.post("/auth/register", json={"email": "DUP@example.com", "password": "password123", "accept_terms": True})
     assert r.status_code == 409
 
 
@@ -71,7 +71,8 @@ def test_throttle_window_expires(monkeypatch):
     from app import security
     t = security.FailureThrottle(limit=2, window_seconds=60)
     now = [1000.0]
-    monkeypatch.setattr(security.time, "time", lambda: now[0])
+    from app.services import limits
+    monkeypatch.setattr(limits.time, "time", lambda: now[0])
     t.record_failure("k"); t.record_failure("k")
     assert t.blocked("k")
     now[0] += 61
@@ -114,3 +115,17 @@ def test_deleting_one_account_does_not_touch_another(client, auth):
 
     assert client.get("/auth/me", headers=other).status_code == 200
     assert len(client.get("/trips", headers=other).json()) == 1
+
+
+def test_register_stores_a_trimmed_display_name(client):
+    r = client.post("/auth/register", json={"email": "named@example.com", "password": "password123", "name": "  Colwin   Thomas ", "accept_terms": True})
+    assert r.status_code == 201
+    assert r.json()["user"]["name"] == "Colwin Thomas"
+    headers = {"Authorization": "Bearer " + r.json()["access_token"]}
+    assert client.get("/auth/me", headers=headers).json()["name"] == "Colwin Thomas"
+
+
+def test_register_without_a_name_is_still_allowed(client):
+    r = client.post("/auth/register", json={"email": "nameless@example.com", "password": "password123", "name": "   ", "accept_terms": True})
+    assert r.status_code == 201
+    assert r.json()["user"]["name"] is None

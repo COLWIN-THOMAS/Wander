@@ -106,21 +106,34 @@ def _forecast_window(destination: str) -> dict:
         if hit and now - hit[0] < _CACHE_TTL_SECONDS:
             return hit[1]
 
-    place = geocode(destination)
+    try:
+        place = geocode(destination)
+        data = _get_json(
+            FORECAST_URL,
+            {
+                "latitude": place["latitude"],
+                "longitude": place["longitude"],
+                "daily": "weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                "timezone": "auto",
+                "forecast_days": FORECAST_WINDOW_DAYS,
+            },
+        )
+    except WeatherError:
+        # The provider (or the geocoder) is down. Rather than show nothing, fall back to the
+        # last forecast we fetched successfully for this destination, however old - a stale
+        # forecast is more useful than a blank screen, as long as it's labelled as such.
+        with _lock:
+            stale = _cache.get(key)
+        if stale:
+            stale_result, fetched_at = stale[1], stale[0]
+            return dict(stale_result, stale=True, stale_age_minutes=int((now - fetched_at) / 60))
+        raise
 
-    data = _get_json(
-        FORECAST_URL,
-        {
-            "latitude": place["latitude"],
-            "longitude": place["longitude"],
-            "daily": "weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-            "timezone": "auto",
-            "forecast_days": FORECAST_WINDOW_DAYS,
-        },
-    )
     daily = data.get("daily") or {}
     out: List[dict] = []
     for i, date in enumerate(daily.get("time", [])):
+        if daily["temperature_2m_max"][i] is None or daily["temperature_2m_min"][i] is None:
+            continue  # the provider sometimes has no numbers yet for a day; show the days it has
         code = int(daily["weathercode"][i] or 0)
         tmax = float(daily["temperature_2m_max"][i])
         tmin = float(daily["temperature_2m_min"][i])
@@ -171,4 +184,10 @@ def forecast_for(destination: str, days: int, start_date: Optional[date_type] = 
                 note = "Forecast shown only for days within the next {} days.".format(FORECAST_WINDOW_DAYS)
             else:
                 note = "No forecast available for these dates (the trip is already over)."
-    return {"destination": window["destination"], "days": picked, "note": note}
+    return {
+        "destination": window["destination"],
+        "days": picked,
+        "note": note,
+        "stale": window.get("stale", False),
+        "stale_age_minutes": window.get("stale_age_minutes"),
+    }

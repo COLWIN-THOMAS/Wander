@@ -1,13 +1,22 @@
 """Read-side helpers: build nested day/item views with derived spend in a constant number of queries."""
 import uuid
-from typing import Dict, List
+from typing import Dict, List, Optional
+from urllib.parse import urlencode
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
+from app.security import sign_photo
 from app.models.day import Day
 from app.models.expense import Expense
 from app.models.itinerary_item import ItineraryItem
+
+
+def photo_link(photo_name: Optional[str], width: int = 640) -> Optional[str]:
+    """A signed, same-all-day link to the stop's photo; the Google key never reaches the browser."""
+    if not photo_name:
+        return None
+    return "/places/photo?" + urlencode(sign_photo(photo_name, width, stable=True))
 
 
 def load_days(db: Session, trip_id: uuid.UUID) -> List[dict]:
@@ -45,6 +54,12 @@ def load_days(db: Session, trip_id: uuid.UUID) -> List[dict]:
                 "visited": i.visited,
                 "order_in_day": i.order_in_day,
                 "notes": i.notes,
+                "time_slot": i.time_slot,
+                "place_id": i.place_id,
+                "lat": i.lat,
+                "lon": i.lon,
+                "photo": photo_link(i.photo_name),
+                "photo_author": i.photo_author if i.photo_name else None,
             }
         )
 
@@ -53,6 +68,7 @@ def load_days(db: Session, trip_id: uuid.UUID) -> List[dict]:
             "id": d.id,
             "day_number": d.day_number,
             "date": d.date,
+            "city": d.city,
             "estimated_total": sum(x["estimated_cost"] for x in by_day[d.id]),
             "spend_so_far": sum(x["actual_cost"] for x in by_day[d.id]),
             "items": by_day[d.id],

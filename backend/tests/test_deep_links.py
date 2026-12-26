@@ -71,3 +71,14 @@ class TestUberRideTo:
         assert "pickup=my_location" in r["app_url"]
         assert "dropoff%5Blatitude%5D=15.3" in r["app_url"]
         assert "pickup" not in parse_qs(urlparse(r["web_url"]).query)  # web asks the user instead
+
+
+class TestGroupAndRoute:
+    def test_booking_search_carries_the_group_and_rooms(self):
+        r = deep_links.booking_hotels("Jaipur", "2026-12-20", "2026-12-23", adults=4, rooms=2)
+        assert "group_adults=4" in r["web_url"] and "no_rooms=2" in r["web_url"]
+
+    def test_train_link_searches_the_actual_route(self):
+        r = deep_links.train_route_search("Delhi", "Jaipur")
+        assert r["prefilled"] is True and "trains%20from%20Delhi%20to%20Jaipur" in r["web_url"].replace("+", "%20")
+        assert "Jaipur" in deep_links.train_route_search(None, "Jaipur")["web_url"]

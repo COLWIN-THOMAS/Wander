@@ -9,12 +9,23 @@ const ICONS: Record<DayForecast['icon'], IconName> = {
   sun: 'sunny', partly: 'partly-sunny', cloud: 'cloudy', fog: 'cloud', rain: 'rainy', snow: 'snow', storm: 'thunderstorm',
 };
 
-export function WeatherWidget({ forecast, destination }: { forecast: DayForecast; destination?: string }) {
+function staleLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes < 1 ? 'under a minute' : `${minutes} min`} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
+}
+
+export function WeatherWidget({
+  forecast, destination, stale, staleAgeMinutes,
+}: { forecast: DayForecast; destination?: string; stale?: boolean; staleAgeMinutes?: number | null }) {
   const rainy = forecast.precipitation_probability >= 50;
+  const staleNote = stale ? `Live weather is unavailable - showing the last forecast from ${staleAgeMinutes != null ? staleLabel(staleAgeMinutes) : 'earlier'}.` : null;
   return (
     <View
       testID="weather-widget"
-      accessibilityLabel={`Weather${destination ? ` in ${destination}` : ''}: ${forecast.condition}, ${Math.round(forecast.temp_max)} degrees. ${forecast.advisory}`}
+      accessibilityLabel={`Weather${destination ? ` in ${destination}` : ''}: ${forecast.condition}, ${Math.round(forecast.temp_max)} degrees. ${forecast.advisory}${staleNote ? `. ${staleNote}` : ''}`}
       style={styles.card}
     >
       <View style={styles.iconWrap}>
@@ -30,6 +41,12 @@ export function WeatherWidget({ forecast, destination }: { forecast: DayForecast
           {forecast.precipitation_probability}% chance of rain
         </Text>
         <Text style={styles.advisory}>{forecast.advisory}</Text>
+        {staleNote ? (
+          <View style={styles.staleRow} testID="weather-stale-note">
+            <Ionicons name="time-outline" size={13} color={colors.warn} />
+            <Text style={styles.staleText}>{staleNote}</Text>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -47,4 +64,6 @@ const styles = StyleSheet.create({
   cond: { fontSize: 15, fontWeight: '600', color: colors.text, marginLeft: space.sm },
   meta: { fontSize: 13, color: colors.muted },
   advisory: { fontSize: 13, color: colors.primaryDark, fontWeight: '600' },
+  staleRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  staleText: { fontSize: 12, color: colors.warn, flex: 1 },
 });

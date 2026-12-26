@@ -106,13 +106,18 @@ function announceRebalance(notice: ItineraryNotice | null) {
 
 export function useToggleVisited(tripId: string) {
   const qc = useQueryClient();
+  const mutationKey = ['toggleVisited', tripId];
   return useMutation({
+    mutationKey,
     mutationFn: (v: { itemId: string; visited: boolean }) =>
       api<VisitResult>(`/tracker/${tripId}/visit`, { method: 'POST', body: { itinerary_item_id: v.itemId, visited: v.visited } }),
-    // Optimistic: the checkbox flips instantly and rolls back if the server rejects it.
+    // Optimistic: the checkbox flips instantly and rolls back (just this item) if the server rejects it.
+    // Several of these can be in flight at once (one per tapped checkbox), so onMutate only ever touches
+    // the single item it's for, never a whole-list snapshot - that would stomp other taps mid-flight.
     onMutate: async (v) => {
       await qc.cancelQueries({ queryKey: keys.itinerary(tripId) });
       const prev = qc.getQueryData<Itinerary>(keys.itinerary(tripId));
+      const prevVisited = prev?.days.flatMap((d) => d.items).find((i) => i.id === v.itemId)?.visited;
       if (prev) {
         qc.setQueryData<Itinerary>(keys.itinerary(tripId), {
           days: prev.days.map((d) => ({
@@ -121,11 +126,23 @@ export function useToggleVisited(tripId: string) {
           })),
         });
       }
-      return { prev };
+      return { prevVisited };
     },
-    onError: (_e, _v, ctx) => { if (ctx?.prev) qc.setQueryData(keys.itinerary(tripId), ctx.prev); },
+    onError: (_e, v, ctx) => {
+      if (ctx?.prevVisited === undefined) return;
+      const current = qc.getQueryData<Itinerary>(keys.itinerary(tripId));
+      if (!current) return;
+      qc.setQueryData<Itinerary>(keys.itinerary(tripId), {
+        days: current.days.map((d) => ({
+          ...d,
+          items: d.items.map((i) => (i.id === v.itemId ? { ...i, visited: ctx.prevVisited! } : i)),
+        })),
+      });
+    },
     onSuccess: (res) => announceRebalance(res.itinerary_notice),
-    onSettled: () => refreshTripData(qc, tripId),
+    // Only refetch once every in-flight toggle for this trip has settled - otherwise an earlier
+    // request finishing first would refetch stale data and briefly revert a still-pending tap.
+    onSettled: () => { if (qc.isMutating({ mutationKey }) <= 1) refreshTripData(qc, tripId); },
   });
 }
 

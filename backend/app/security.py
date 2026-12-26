@@ -3,10 +3,10 @@ import hmac
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Tuple
 
 import bcrypt
-from jose import JWTError, jwt
+import jwt
 
 from app import config
 
@@ -27,17 +27,24 @@ def verify_password(password: str, password_hash: Optional[str]) -> bool:
     return ok and password_hash is not None
 
 
-def create_access_token(user_id: uuid.UUID) -> str:
+def create_access_token(user_id: uuid.UUID, token_version: int = 0) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=config.JWT_EXPIRE_MINUTES)
-    return jwt.encode({"sub": str(user_id), "exp": expire}, config.JWT_SECRET, algorithm=config.JWT_ALGORITHM)
+    claims = {"sub": str(user_id), "exp": expire, "tv": int(token_version or 0)}
+    return jwt.encode(claims, config.JWT_SECRET, algorithm=config.JWT_ALGORITHM)
+
+
+def decode_claims(token: str) -> Optional[Tuple[uuid.UUID, int]]:
+    """(user id, token version) of a valid, unexpired login token; None otherwise."""
+    try:
+        payload = jwt.decode(token, config.JWT_SECRET, algorithms=[config.JWT_ALGORITHM])
+        return uuid.UUID(payload["sub"]), int(payload.get("tv", 0))
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        return None
 
 
 def decode_access_token(token: str) -> Optional[uuid.UUID]:
-    try:
-        payload = jwt.decode(token, config.JWT_SECRET, algorithms=[config.JWT_ALGORITHM])
-        return uuid.UUID(payload["sub"])
-    except (JWTError, KeyError, ValueError):
-        return None
+    claims = decode_claims(token)
+    return claims[0] if claims else None
 
 
 # --- Signed photo URLs -------------------------------------------------------
@@ -48,8 +55,11 @@ def _photo_signature(name: str, width: int, exp: int) -> str:
     return hmac.new(config.JWT_SECRET.encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
 
-def sign_photo(name: str, width: int = 800, ttl_seconds: int = 6 * 3600) -> dict:
-    exp = int(time.time()) + ttl_seconds
+def sign_photo(name: str, width: int = 800, ttl_seconds: int = 6 * 3600, stable: bool = False) -> dict:
+    """stable=True gives the same link all day (valid until the end of tomorrow, UTC), so the
+    browser's cache can reuse a trip photo instead of re-fetching - and re-paying for - it."""
+    now = int(time.time())
+    exp = (now // 86400 + 2) * 86400 if stable else now + ttl_seconds
     return {"name": name, "w": width, "exp": exp, "sig": _photo_signature(name, width, exp)}
 
 
@@ -61,35 +71,40 @@ def verify_photo(name: str, width: int, exp: int, sig: str) -> bool:
 
 # --- Login throttling ----------------------------------------------------------
 class FailureThrottle:
-    """In-memory limiter for failed logins per (client, email). Single-process; use a shared store when scaling out."""
+    """Failed logins per (client, email): 8 in 15 minutes locks that pair out for a while. Counts live in
+    the shared limiter (services/limits), so with Redis every server sees the same attempts."""
 
     def __init__(self, limit: int = 8, window_seconds: int = 900) -> None:
         self.limit, self.window = limit, window_seconds
-        self._failures: dict = {}
 
-    def _prune(self, key, now: float) -> list:
-        recent = [t for t in self._failures.get(key, []) if now - t < self.window]
-        if recent:
-            self._failures[key] = recent
-        else:
-            self._failures.pop(key, None)
-        return recent
+    @staticmethod
+    def _key(key) -> str:
+        return "login:" + "|".join(str(k) for k in (key if isinstance(key, tuple) else (key,)))
 
     def blocked(self, key) -> bool:
-        return len(self._prune(key, time.time())) >= self.limit
+        from app.services import limits
+        return limits.blocked(self._key(key), self.limit, self.window)
 
     def record_failure(self, key) -> None:
-        now = time.time()
-        self._prune(key, now)
-        self._failures.setdefault(key, []).append(now)
-        if len(self._failures) > 10000:  # bound memory under attack
-            self._failures.clear()
+        from app.services import limits
+        limits.add(self._key(key), self.window)
 
     def reset(self, key) -> None:
-        self._failures.pop(key, None)
+        from app.services import limits
+        limits.reset(self._key(key))
 
     def clear(self) -> None:
-        self._failures.clear()
+        from app.services import limits
+        limits.clear()
 
 
 login_throttle = FailureThrottle()
+
+
+def client_ip(request) -> str:
+    """The caller's address. X-Forwarded-For is only believed behind a proxy we run (TRUST_PROXY)."""
+    if config.TRUST_PROXY:
+        fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if fwd:
+            return fwd[:64]
+    return (request.client.host if request.client else "unknown")[:64]

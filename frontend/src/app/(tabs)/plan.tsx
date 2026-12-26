@@ -124,7 +124,12 @@ export default function PlanScreen() {
         </ScrollView>
 
         {forecast ? (
-          <WeatherWidget forecast={forecast} destination={weather.data?.destination} />
+          <WeatherWidget
+            forecast={forecast}
+            destination={weather.data?.destination}
+            stale={weather.data?.stale}
+            staleAgeMinutes={weather.data?.stale_age_minutes}
+          />
         ) : weather.data?.note ? (
           <Card style={styles.weatherMissing}>
             <Ionicons name="partly-sunny-outline" size={20} color={colors.muted} />
@@ -146,7 +151,11 @@ export default function PlanScreen() {
             <Card>
               {day.items.map((item, i) => (
                 <View key={item.id} style={i > 0 ? styles.divider : undefined}>
-                  <ChecklistItem item={item} disabled={toggle.isPending} onToggle={(visited) => toggle.mutate({ itemId: item.id, visited })} />
+                  <ChecklistItem
+                    item={item}
+                    disabled={toggle.isPending && toggle.variables?.itemId === item.id}
+                    onToggle={(visited) => toggle.mutate({ itemId: item.id, visited })}
+                  />
                   {item.notes ? <Text style={styles.note}>{item.notes}</Text> : null}
                 </View>
               ))}

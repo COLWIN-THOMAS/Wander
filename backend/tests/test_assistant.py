@@ -72,14 +72,58 @@ def test_tool_argument_validation(db, owned):
 
 
 def test_update_plan_tool_regenerates_and_flags_change(db, owned, monkeypatch):
-    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2: sample_plan(slots["days_count"]))
+    monkeypatch.setattr(planner, "create_plan", lambda slots, attempts=2, **kw: sample_plan(slots["days_count"]))
     out = assistant.Outcome()
     msg, err = assistant._run_tool(db, owned, "update_plan", {"days_count": 3, "instructions": "more food"}, out)
     assert not err and out.itinerary_changed and owned.days_count == 3
-    monkeypatch.setattr(planner, "create_plan", lambda s, attempts=2: (_ for _ in ()).throw(planner.PlanError("tight")))
+    monkeypatch.setattr(planner, "create_plan", lambda s, attempts=2, **kw: (_ for _ in ()).throw(planner.PlanError("tight")))
     before = float(owned.budget_total)
     _, err = assistant._run_tool(db, owned, "update_plan", {"budget_total": 5}, out)
     assert err and float(owned.budget_total) == before  # a failed plan must not leave the trip half-changed
+
+
+def test_replace_item_swaps_only_the_named_place(db, owned, monkeypatch):
+    monkeypatch.setattr(
+        planner, "suggest_replacement",
+        lambda dest, category, max_cost, avoid, reason=None, **kw: planner.PlannedItem(
+            place_name="Candolim Beach", category="attraction", estimated_cost=0, notes="Quieter than Baga"
+        ),
+    )
+    out = assistant.Outcome()
+    msg, err = assistant._run_tool(db, owned, "replace_item", {"place_name": "Baga Beach", "reason": "too crowded"}, out)
+    assert not err and out.actions == ["replace_item"] and out.itinerary_changed
+    body = json.loads(msg)
+    assert body == {"old_place": "Baga Beach", "new_place": "Candolim Beach", "estimated_cost": 0.0, "day_number": 1}
+    assert owned.skipped_places == ["Baga Beach"]  # never suggested again
+
+    from app.services.itinerary_view import load_days
+    days = load_days(db, owned.id)
+    names = [i["place_name"] for d in days for i in d["items"]]
+    assert "Candolim Beach" in names and "Baga Beach" not in names
+    # everything else on the trip, including day 2's own distinct attraction, is untouched
+    assert names.count("Hotel Stay 1") == 1 and "Fish Curry Rice" in names and "Anjuna Beach 2" in names
+
+
+def test_replace_item_keeps_a_place_already_visited(db, owned):
+    out = assistant.Outcome()
+    msg1, err1 = assistant._run_tool(db, owned, "mark_visited", {"place_name": "Baga Beach"}, out)
+    assert not err1
+    msg, err = assistant._run_tool(db, owned, "replace_item", {"place_name": "Baga Beach"}, out)
+    assert err and "already been to" in msg
+
+
+def test_replace_item_surfaces_a_failed_suggestion_without_changing_anything(db, owned, monkeypatch):
+    def boom(*a, **k):
+        raise planner.ReplacementError("nothing fits")
+
+    monkeypatch.setattr(planner, "suggest_replacement", boom)
+    out = assistant.Outcome()
+    msg, err = assistant._run_tool(db, owned, "replace_item", {"place_name": "Baga Beach"}, out)
+    assert err and "nothing fits" in msg and out.actions == []
+
+    from app.services.itinerary_view import load_days
+    names = [i["place_name"] for d in load_days(db, owned.id) for i in d["items"]]
+    assert "Baga Beach" in names
 
 
 def test_tool_loop_is_bounded(db, owned, monkeypatch):
@@ -118,4 +162,4 @@ def test_post_plan_with_deleted_trip_drops_back_to_confirm(client, auth, db, fak
     db.add(ChatSession(id=sid, user_id=uuid.UUID(auth.user["id"]), state="POST_PLAN", slots=slots, trip_id=None))
     db.flush()
     r = client.post("/chat", headers=auth.headers, json={"session_id": str(sid), "message": "hello"})
-    assert r.status_code == 200 and "Shall I build the plan" in r.json()["reply_text"]
+    assert r.status_code == 200 and "tap Build my plan" in r.json()["reply_text"]

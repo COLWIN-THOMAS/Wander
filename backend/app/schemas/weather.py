@@ -17,3 +17,5 @@ class WeatherResponse(BaseModel):
     destination: str
     days: List[DayForecast] = []
     note: Optional[str] = None  # e.g. why some trip days have no forecast yet
+    stale: bool = False  # true when the provider is down and this is the last forecast we fetched successfully
+    stale_age_minutes: Optional[int] = None

@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -13,6 +13,9 @@ class ExpenseCreate(BaseModel):
     amount: float = Field(gt=0)
     category: Optional[str] = Field(default=None, max_length=40)
     itinerary_item_id: Optional[uuid.UUID] = None
+    note: Optional[str] = Field(default=None, max_length=80)
+    paid_by: Optional[str] = Field(default=None, max_length=60)
+    split_between: Optional[List[str]] = Field(default=None, max_length=20)
 
 
 class ExpenseOut(BaseModel):
@@ -20,6 +23,8 @@ class ExpenseOut(BaseModel):
     amount: float
     category: Optional[str] = None
     itinerary_item_id: Optional[uuid.UUID] = None
+    paid_by: Optional[str] = None
+    split_between: Optional[List[str]] = None
     logged_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)

@@ -13,8 +13,12 @@ MAX_DAYS_AHEAD = 730
 MAX_DAYS_BACK_EDIT = 365
 
 
+def now_ist() -> datetime:
+    return datetime.now(IST)
+
+
 def today_ist() -> date:
-    return datetime.now(IST).date()
+    return now_ist().date()
 
 
 def parse_iso(value) -> Optional[date]:

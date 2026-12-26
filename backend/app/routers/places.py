@@ -11,7 +11,7 @@ from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.places import PlaceDetail, PlacesListResponse, PlaceSummary, ReviewSummary
 from app.security import sign_photo, verify_photo
-from app.services import deep_links, google_places
+from app.services import deep_links, food, google_places
 
 router = APIRouter(prefix="/places", tags=["places"])
 
@@ -31,7 +31,25 @@ def photo(name: str, w: int = Query(800, ge=100, le=1600), exp: int = 0, sig: st
     if not google_places.PHOTO_NAME_RE.match(name) or not verify_photo(name, w, exp, sig):
         raise HTTPException(status_code=403, detail="Invalid or expired photo link")
     data, content_type = google_places.fetch_photo(name, w)
-    return Response(content=data, media_type=content_type, headers={"Cache-Control": "public, max-age=3600"})
+    return Response(content=data, media_type=content_type, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/food-nearby")
+def food_nearby(
+    meal: Optional[str] = Query(None, pattern="^(breakfast|lunch|snacks|dinner)$"),
+    diet: Optional[str] = Query(None, pattern="^(veg|non_veg|any)$"),
+    lat: Optional[float] = Query(None, ge=-90, le=90),
+    lon: Optional[float] = Query(None, ge=-180, le=180),
+    destination: Optional[str] = Query(None, min_length=2, max_length=100),
+    user: User = Depends(get_current_user),
+):
+    """Good places to eat for this meal near the traveller (or in the destination if location isn't shared). No LLM."""
+    if (lat is None or lon is None) and not destination:
+        raise HTTPException(status_code=422, detail="Share your location or give a destination")
+    try:
+        return food.nearby(meal, diet, lat, lon, destination=destination)
+    except google_places.PlacesError as e:
+        raise HTTPException(status_code=502, detail="Couldn't search for food right now ({})".format(e))
 
 
 @router.get("/detail/{place_id}", response_model=PlaceDetail)
@@ -42,7 +60,7 @@ def get_place_detail(place_id: str, user: User = Depends(get_current_user)):
     for p in (raw.get("photos") or [])[:MAX_PHOTOS]:
         name = p.get("name", "")
         if google_places.PHOTO_NAME_RE.match(name):
-            photos.append("/places/photo?" + urlencode(sign_photo(name)))
+            photos.append("/places/photo?" + urlencode(sign_photo(name, 1600)))
 
     reviews = [
         ReviewSummary(

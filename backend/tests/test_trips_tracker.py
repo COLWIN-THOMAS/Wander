@@ -109,11 +109,11 @@ def test_hotel_search_link_without_dates_still_returns_a_link(client, auth, trip
     assert r.status_code == 200 and "ss=Goa" in r.json()["web_url"]
 
 
-def test_train_search_link_has_no_fabricated_prefill(client, auth, trip):
+def test_train_link_searches_the_route_and_keeps_irctc_for_booking(client, auth, trip):
     r = client.get(f"/trips/{trip.id}/links/trains", headers=auth.headers)
     assert r.status_code == 200
     body = r.json()
-    assert body["prefilled"] is False and "irctc.co.in" in body["web_url"]
+    assert body["prefilled"] is True and "Goa" in body["web_url"] and "irctc.co.in" in body["irctc"]
 
 
 def test_trip_links_require_ownership(client, auth, trip):

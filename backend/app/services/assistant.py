@@ -13,7 +13,7 @@ from app.models.day import Day
 from app.models.expense import Expense
 from app.models.itinerary_item import ItineraryItem
 from app.models.trip import Trip
-from app.services import dates, llm, planner, rebalance, replan
+from app.services import dates, edits, food, google_places, llm, longtrip, planner, rebalance, replan
 from app.services.itinerary_view import load_days, spend_total
 
 log = logging.getLogger(__name__)
@@ -66,7 +66,8 @@ TOOLS = [
         "description": (
             "Regenerate the itinerary with changed inputs. Days that have already started (places ticked visited, or "
             "dates that have passed) are kept exactly as they are; only the later days are rebuilt. Only call it when "
-            "the user explicitly asks to change the budget, number of days, preferences, or wants a different plan."
+            "the user explicitly asks to change the budget, number of days, preferences, or wants a broadly different "
+            "plan. For swapping out just ONE disliked place, use replace_item instead - it leaves everything else untouched."
         ),
         "input_schema": {
             "type": "object",
@@ -78,7 +79,67 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "replace_item",
+        "description": (
+            "Swap out ONE existing itinerary item for a different real place in the same category and day, without "
+            "touching anything else in the trip. Use when the user dislikes, doesn't want, or wants to skip a specific "
+            "named place - NOT for broader changes to budget, day count, or overall preferences (use update_plan for those)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "place_name": {"type": "string", "description": "The existing itinerary place to replace (partial names are fine)"},
+                "reason": {"type": "string", "description": "Why, if the user said, e.g. 'too far', 'not interested in museums'. Optional - never ask the user for a reason, just swap."},
+            },
+            "required": ["place_name"],
+        },
+    },
 ]
+
+
+TOOLS += [
+    {
+        "name": "add_item",
+        "description": (
+            "Add ONE new stop to a day, matching what the traveller asked for - e.g. 'a famous church', 'a temple', "
+            "'street food', 'a sunset spot', 'something for kids'. Leaves everything else untouched."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "day_number": {"type": "integer"},
+                "wish": {"type": "string", "description": "What they want, in their words"},
+                "category": {"type": "string", "enum": ["attraction", "restaurant"]},
+                "time_slot": {"type": "string", "enum": list(planner.TIME_SLOTS)},
+            },
+            "required": ["day_number", "wish"],
+        },
+    },
+    {
+        "name": "remove_item",
+        "description": "Remove ONE place from the plan without replacing it (the traveller wants free time instead, or just doesn't want it).",
+        "input_schema": {
+            "type": "object",
+            "properties": {"place_name": {"type": "string", "description": "The itinerary place to remove (partial names are fine)"}},
+            "required": ["place_name"],
+        },
+    },
+]
+
+
+TOOLS.append({
+    "name": "find_food_nearby",
+    "description": (
+        "Find well-rated real places to eat close to the traveller right now (or near their stay if their location "
+        "isn't shared), matched to their diet. Use when they ask where to eat / for good food nearby / breakfast, "
+        "lunch, snacks or dinner spots."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"meal": {"type": "string", "enum": list(food.MEALS), "description": "Omit to use the current time of day"}},
+    },
+})
 
 
 class _LogExpenseArgs(BaseModel):
@@ -89,7 +150,7 @@ class _LogExpenseArgs(BaseModel):
 
 class _UpdatePlanArgs(BaseModel):
     budget_total: Optional[float] = Field(default=None, gt=0, lt=100_000_000)
-    days_count: Optional[int] = Field(default=None, ge=1, le=14)
+    days_count: Optional[int] = Field(default=None, ge=1, le=30)
     preferences: Optional[List[str]] = None
     instructions: Optional[str] = Field(default=None, max_length=500)
 
@@ -159,8 +220,19 @@ def _summary(db: Session, trip: Trip) -> dict:
     }
 
 
-def _run_tool(db: Session, trip: Trip, name: str, args: dict, outcome: Outcome) -> Tuple[str, bool]:
+def _run_tool(db: Session, trip: Trip, name: str, args: dict, outcome: Outcome,
+              location: Optional[Tuple[float, float]] = None) -> Tuple[str, bool]:
     try:
+        if name == "find_food_nearby":
+            lat, lon = location if location else (None, None)
+            try:
+                found = food.nearby(args.get("meal"), trip.diet, lat, lon, destination=(trip.cities or [trip.destination])[0], limit=5)
+            except google_places.PlacesError as e:
+                return "Couldn't search for food right now: {}".format(e), True
+            outcome.actions.append("find_food_nearby")
+            found["searched_near"] = "the traveller's current location" if location else "the destination (location not shared)"
+            return json.dumps(found, ensure_ascii=False), False
+
         if name == "mark_visited":
             visited = bool(args.get("visited", True))
             item, err = _find_item(db, trip, args.get("place_name", ""), want_visited=visited)
@@ -209,6 +281,35 @@ def _run_tool(db: Session, trip: Trip, name: str, args: dict, outcome: Outcome) 
                 "days_left_untouched": result.locked_days,
             }), False
 
+        if name == "replace_item":
+            item, err = _find_item(db, trip, args.get("place_name", ""))
+            if err:
+                return err, True
+            result = edits.swap_item(db, trip, item, reason=args.get("reason"))
+            result.pop("undo", None)  # only the page's Undo button needs it, not Claude
+            outcome.actions.append("replace_item")
+            outcome.itinerary_changed = True
+            return json.dumps(result), False
+
+        if name == "remove_item":
+            item, err = _find_item(db, trip, args.get("place_name", ""))
+            if err:
+                return err, True
+            result = edits.remove_item(db, trip, item)
+            result.pop("undo", None)  # only the page's Undo button needs it, not Claude
+            outcome.actions.append("remove_item")
+            outcome.itinerary_changed = True
+            return json.dumps(result), False
+
+        if name == "add_item":
+            result = edits.add_item(
+                db, trip, int(args.get("day_number") or 0), str(args.get("wish") or "")[:200],
+                args.get("category") or "attraction", args.get("time_slot"),
+            )
+            outcome.actions.append("add_item")
+            outcome.itinerary_changed = True
+            return json.dumps(result), False
+
         if name == "set_trip_dates":
             parsed = _SetDatesArgs(**args)
             start = None
@@ -229,8 +330,12 @@ def _run_tool(db: Session, trip: Trip, name: str, args: dict, outcome: Outcome) 
                                "end_date": dates.end_date(start, trip.days_count).isoformat() if start else None}), False
     except ValidationError as e:
         return "Invalid arguments: {}".format(e.errors()[0].get("msg", "invalid")), True
+    except longtrip.StillPlanning as e:
+        return str(e), True
     except planner.PlanError as e:
-        return "Could not build a plan within those limits: {}".format(e), True
+        return planner.explain(e, trip.budget_total), True
+    except edits.EditError as e:
+        return str(e), True
     except llm.LLMUnavailable:
         return "The planner is unavailable right now", True
     return "Unknown tool", True
@@ -248,11 +353,21 @@ def _system_prompt(db: Session, trip: Trip) -> str:
         lines.append("{}: {}".format(label, "; ".join(parts)))
     s = _summary(db, trip)
     return (
-        "You are the assistant inside a budget travel app. The user has a confirmed trip and is now using it.\n"
+        "You are Ava, the warm, friendly travel companion inside a budget travel app. Talk like a kind, well-travelled "
+        "friend. The user has a confirmed trip and is now using it.\n"
         "Today is {today}.\n"
-        "Trip: {dest}, {days} days{when}, budget {budget:.0f} rupees, spent {spent:.0f}, {visited}/{total} places visited.\n"
+        "Trip: {dest}, {days} days{when}, budget {budget:.0f} rupees, spent {spent:.0f}, {visited}/{total} places visited. "
+        "Food preference: {diet}.\n"
         "Itinerary:\n{itin}\n\n"
-        "Use the tools to mark places visited, log expenses, read the summary, or regenerate the plan when asked. "
+        "The traveller can change anything, any time - always help them do it rather than defending the plan. "
+        "Use the tools to mark places visited, log expenses, read the summary, swap out one disliked place "
+        "(replace_item), add a stop they ask for such as a famous temple or church (add_item), drop a stop (remove_item) - "
+        "each without touching the rest of the trip - or regenerate the remaining plan for budget/day/"
+        "preference changes (update_plan), or find good food nearby (find_food_nearby). Never suggest a place that "
+        "is already in the itinerary. Whenever the user asks where to eat or "
+        "for food/breakfast/lunch/snacks/dinner spots, ALWAYS call find_food_nearby first - it searches near their live location "
+        "if shared, otherwise across the destination - and never decline because the trip hasn't started. When you share places to eat, "
+        "name 2-4 of them with their rating and a short reason, and suggest a local dish that fits their diet. "
         "If a mark_visited or log_expense tool result includes 'itinerary_notice', the system has automatically "
         "rebalanced the remaining days of the trip to fit the leftover budget (or couldn't, and needs the user's "
         "attention) - always pass that message on to the user in your reply, in your own words. "
@@ -262,6 +377,7 @@ def _system_prompt(db: Session, trip: Trip) -> str:
     ).format(
         today=dates.pretty(dates.today_ist()),
         when=(", " + dates.pretty_range(trip.start_date, trip.days_count)) if trip.start_date else " (dates not set)",
+        diet={"veg": "vegetarian", "non_veg": "non-vegetarian"}.get(trip.diet or "", "no preference"),
         dest=trip.destination, days=trip.days_count, budget=float(trip.budget_total), spent=s["spend_total"],
         visited=s["items_visited"], total=s["items_total"], itin="\n".join(lines) or "(empty)",
     )
@@ -283,7 +399,8 @@ def _to_messages(history: List[dict], message: str) -> List[dict]:
     return msgs
 
 
-def handle(db: Session, trip: Trip, history: List[dict], message: str) -> Tuple[str, Outcome]:
+def handle(db: Session, trip: Trip, history: List[dict], message: str,
+           location: Optional[Tuple[float, float]] = None) -> Tuple[str, Outcome]:
     client = llm.get_client()
     outcome = Outcome()
     messages = _to_messages(history, message)
@@ -303,7 +420,7 @@ def handle(db: Session, trip: Trip, history: List[dict], message: str) -> Tuple[
         results = []
         for block in resp.content:
             if block.type == "tool_use":
-                out, is_error = _run_tool(db, trip, block.name, block.input or {}, outcome)
+                out, is_error = _run_tool(db, trip, block.name, block.input or {}, outcome, location)
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": out, "is_error": is_error})
         messages.append({"role": "user", "content": results})
         if outcome.itinerary_changed:

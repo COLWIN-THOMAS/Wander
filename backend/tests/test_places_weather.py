@@ -137,6 +137,34 @@ def test_weather_unknown_place_is_502(client, auth, trip, monkeypatch):
     assert client.get("/weather/" + trip.id, headers=auth.headers).status_code == 502
 
 
+def test_weather_falls_back_to_the_last_good_forecast_when_the_provider_is_down(client, auth, trip, monkeypatch):
+    _reset_weather_caches()
+    monkeypatch.setattr(weather, "_get_json", _fake_get())
+    good = client.get("/weather/" + trip.id, headers=auth.headers)
+    assert good.status_code == 200 and good.json()["stale"] is False and good.json()["stale_age_minutes"] is None
+
+    def boom(url, params, headers=None):
+        raise weather.WeatherError("Weather service unavailable (HTTPStatusError)")
+
+    monkeypatch.setattr(weather, "_get_json", boom)
+    monkeypatch.setattr(weather, "_CACHE_TTL_SECONDS", 0)  # force a refetch attempt instead of a plain cache hit
+    r = client.get("/weather/" + trip.id, headers=auth.headers)
+    assert r.status_code == 200  # stale data beats a blank screen
+    body = r.json()
+    assert body["stale"] is True and isinstance(body["stale_age_minutes"], int) and body["stale_age_minutes"] >= 0
+    assert body["destination"] == "Goa" and body["days"][1]["condition"] == "Rain"  # same real data as before
+
+
+def test_weather_with_no_prior_successful_fetch_still_errors_when_provider_is_down(client, auth, trip, monkeypatch):
+    _reset_weather_caches()
+
+    def boom(url, params, headers=None):
+        raise weather.WeatherError("down")
+
+    monkeypatch.setattr(weather, "_get_json", boom)
+    assert client.get("/weather/" + trip.id, headers=auth.headers).status_code == 502  # nothing to fall back to
+
+
 def test_places_list_includes_coordinates(client, auth, trip, monkeypatch):
     raw_with_loc = [{**RAW_SEARCH[0], "location": {"latitude": 15.3, "longitude": 73.8}}]
     monkeypatch.setattr(google_places, "search_places", lambda dest, cat: raw_with_loc)
@@ -172,3 +200,18 @@ def test_ride_link_without_location_is_422(client, auth, monkeypatch):
 
 def test_ride_link_requires_auth(client):
     assert client.get("/places/detail/x/ride-link", params={"name": "y"}).status_code == 401
+
+
+def test_a_day_with_no_numbers_yet_is_skipped_not_a_crash(client, auth, trip, monkeypatch):
+    _reset_weather_caches()
+
+    def partial(url, params, headers=None):
+        if "nominatim" in url:
+            return NOMINATIM_GOA
+        return {"daily": {"time": ["2026-09-25", "2026-09-26"], "weathercode": [0, None],
+                          "temperature_2m_max": [31.0, None], "temperature_2m_min": [24.0, None],
+                          "precipitation_probability_max": [5, None]}}
+
+    monkeypatch.setattr(weather, "_get_json", partial)
+    r = client.get("/weather/" + trip.id, headers=auth.headers)
+    assert r.status_code == 200 and [d["day_number"] for d in r.json()["days"]] == [1]
