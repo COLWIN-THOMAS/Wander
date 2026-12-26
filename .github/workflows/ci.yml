@@ -42,7 +42,9 @@ jobs:
       - run: alembic upgrade head
       - run: pytest -q
       # fail the build on any known vulnerability in what the server runs
-      - run: pip-audit -r requirements.txt
+      # CVE-2026-137940 (Pillow 13.0.0): a crash in ImageMath divide/modulo. The app never uses ImageMath and
+      # no fixed Pillow exists yet - remove this ignore once one is released and requirements.txt is bumped.
+      - run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   web:
     # the website people use (Next.js in web/)
@@ -58,6 +60,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      # Next.js writes its page/layout types (LayoutProps, PageProps) into .next/ - a fresh checkout has none
+      - run: npx next typegen
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm audit --omit=dev --audit-level=high
